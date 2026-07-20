@@ -1,0 +1,206 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://multimodality-display-app.local/schemas/v1/timeline-event.schema.json",
+  "title": "Processed multimodal timeline event v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "event_id", "trace_id", "type", "role", "source_pts_ns", "duration_ns", "priority", "payload"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "event_id": {"type": "string", "minLength": 1, "pattern": "\\S"},
+    "trace_id": {"type": "string", "minLength": 1, "pattern": "\\S"},
+    "type": {"enum": ["PRIMARY_VIDEO", "ANNOTATION", "TEXT", "IMAGE", "PROMPT_VIDEO", "AUDIO"]},
+    "role": {"type": "string", "minLength": 1, "pattern": "\\S"},
+    "source_pts_ns": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
+    "duration_ns": {"type": "integer", "minimum": 1, "maximum": 9223372036854775807},
+    "priority": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+    "payload": {"type": "object"}
+  },
+  "$defs": {
+    "relative_path": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*//)(?!.*\\\\)(?!.*(?:^|/)\\.\\.(?:/|$)).+$"
+    },
+    "geometry": {
+      "type": "array",
+      "items": {
+        "type": "number",
+        "minimum": -9223372036854775808,
+        "maximum": 9223372036854775807
+      }
+    },
+    "primary_video_payload": {
+      "type": "object",
+      "required": ["asset_path", "media_role"],
+      "properties": {
+        "asset_path": {"$ref": "#/$defs/relative_path"},
+        "media_role": {"const": "egocentric_camera_input"}
+      }
+    },
+    "annotation_payload": {
+      "type": "object",
+      "required": ["primitive", "coordinate_space", "geometry", "label"],
+      "properties": {
+        "primitive": {"enum": ["bbox", "mask", "point", "arrow", "polyline", "region", "anchor"]},
+        "coordinate_space": {"enum": ["video_uv", "video_pixel", "view_space", "world"]},
+        "geometry": {"$ref": "#/$defs/geometry"},
+        "label": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "mask_path": {"$ref": "#/$defs/relative_path"},
+        "path": {"$ref": "#/$defs/relative_path"},
+        "asset_path": {"$ref": "#/$defs/relative_path"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"primitive": {"const": "bbox"}}, "required": ["primitive"]},
+          "then": {"properties": {"geometry": {"minItems": 4, "maxItems": 4}}}
+        },
+        {
+          "if": {"properties": {"primitive": {"enum": ["point", "anchor"]}}, "required": ["primitive"]},
+          "then": {"properties": {"geometry": {"minItems": 2, "maxItems": 3}}}
+        },
+        {
+          "if": {"properties": {"primitive": {"const": "arrow"}}, "required": ["primitive"]},
+          "then": {
+            "properties": {
+              "geometry": {
+                "anyOf": [
+                  {"minItems": 4, "maxItems": 4},
+                  {"minItems": 6, "maxItems": 6}
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"primitive": {"enum": ["polyline", "region"]}}, "required": ["primitive"]},
+          "then": {"properties": {"geometry": {"minItems": 4}}}
+        },
+        {
+          "if": {"properties": {"primitive": {"const": "mask"}}, "required": ["primitive"]},
+          "then": {
+            "properties": {
+              "geometry": {
+                "anyOf": [
+                  {"maxItems": 0},
+                  {"minItems": 4, "maxItems": 4}
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"coordinate_space": {"const": "video_uv"}}, "required": ["coordinate_space"]},
+          "then": {"properties": {"geometry": {"items": {"minimum": 0, "maximum": 1}}}}
+        },
+        {
+          "if": {"properties": {"coordinate_space": {"const": "video_pixel"}}, "required": ["coordinate_space"]},
+          "then": {"properties": {"geometry": {"items": {"minimum": 0}}}}
+        },
+        {
+          "if": {"properties": {"primitive": {"const": "mask"}}, "required": ["primitive"]},
+          "then": {
+            "anyOf": [
+              {"required": ["mask_path"]},
+              {"required": ["path"]},
+              {"required": ["asset_path"]}
+            ]
+          }
+        }
+      ]
+    },
+    "text_payload": {
+      "type": "object",
+      "required": ["text", "presentation"],
+      "properties": {
+        "text": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "presentation": {"enum": ["visual", "speech", "both"]}
+      }
+    },
+    "image_payload": {
+      "type": "object",
+      "required": ["path", "format"],
+      "properties": {
+        "path": {"$ref": "#/$defs/relative_path"},
+        "format": {"enum": ["png", "jpeg", "webp"]},
+        "placement": {"type": "string"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"format": {"const": "png"}}, "required": ["format"]},
+          "then": {"properties": {"path": {"pattern": "\\.[pP][nN][gG]$"}}}
+        },
+        {
+          "if": {"properties": {"format": {"const": "jpeg"}}, "required": ["format"]},
+          "then": {"properties": {"path": {"pattern": "\\.[jJ][pP](?:[eE])?[gG]$"}}}
+        },
+        {
+          "if": {"properties": {"format": {"const": "webp"}}, "required": ["format"]},
+          "then": {"properties": {"path": {"pattern": "\\.[wW][eE][bB][pP]$"}}}
+        }
+      ]
+    },
+    "prompt_video_payload": {
+      "type": "object",
+      "required": ["path", "container", "codec", "placement", "audio_enabled"],
+      "properties": {
+        "path": {"$ref": "#/$defs/relative_path"},
+        "container": {"enum": ["mp4", "y4m"]},
+        "codec": {"enum": ["h264", "avc1", "rawvideo"]},
+        "placement": {"const": "picture_in_picture"},
+        "audio_enabled": {"type": "boolean"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"container": {"const": "mp4"}}, "required": ["container"]},
+          "then": {"properties": {"codec": {"enum": ["h264", "avc1"]}, "path": {"pattern": "\\.[mM][pP]4$"}}}
+        },
+        {
+          "if": {"properties": {"container": {"const": "y4m"}}, "required": ["container"]},
+          "then": {"properties": {"codec": {"const": "rawvideo"}, "path": {"pattern": "\\.[yY]4[mM]$"}}}
+        }
+      ]
+    },
+    "audio_payload": {
+      "type": "object",
+      "required": ["path", "codec", "sample_rate_hz", "channels"],
+      "properties": {
+        "path": {"$ref": "#/$defs/relative_path"},
+        "codec": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "sample_rate_hz": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        "channels": {"type": "integer", "minimum": 1, "maximum": 2147483647}
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"type": {"const": "PRIMARY_VIDEO"}}, "required": ["type"]},
+      "then": {
+        "properties": {
+          "role": {"const": "egocentric_camera_input"},
+          "payload": {"$ref": "#/$defs/primary_video_payload"}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"type": {"const": "ANNOTATION"}}, "required": ["type"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/annotation_payload"}}}
+    },
+    {
+      "if": {"properties": {"type": {"const": "TEXT"}}, "required": ["type"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/text_payload"}}}
+    },
+    {
+      "if": {"properties": {"type": {"const": "IMAGE"}}, "required": ["type"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/image_payload"}}}
+    },
+    {
+      "if": {"properties": {"type": {"const": "PROMPT_VIDEO"}}, "required": ["type"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/prompt_video_payload"}}}
+    },
+    {
+      "if": {"properties": {"type": {"const": "AUDIO"}}, "required": ["type"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/audio_payload"}}}
+    }
+  ]
+}

@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://multimodality-display-app.local/schemas/v1/manifest.schema.json",
+  "title": "Processed multimodal episode manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "episode_id", "provenance", "input_types", "timeline_path", "primary_video"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "episode_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+    "provenance": {
+      "type": "object",
+      "required": ["source_type", "authentic_hd_epic_ground_truth", "description"],
+      "properties": {
+        "source_type": {"enum": ["synthetic", "hd_epic_subset"]},
+        "authentic_hd_epic_ground_truth": {"type": "boolean"},
+        "description": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "media_generation_backend": {"enum": ["stdlib", "ffmpeg"]}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"source_type": {"const": "synthetic"}}, "required": ["source_type"]},
+          "then": {"properties": {"authentic_hd_epic_ground_truth": {"const": false}}}
+        }
+      ]
+    },
+    "input_types": {
+      "const": ["PRIMARY_VIDEO", "ANNOTATION", "TEXT", "IMAGE", "PROMPT_VIDEO", "AUDIO"]
+    },
+    "timeline_path": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*\\.jsonl$"
+    },
+    "primary_video": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "role", "path", "container", "codec", "width", "height", "frame_rate", "time_base", "start_pts_ns", "duration_ns", "camera_model"],
+      "properties": {
+        "type": {"const": "PRIMARY_VIDEO"},
+        "role": {"const": "egocentric_camera_input"},
+        "path": {"$ref": "#/$defs/relative_path"},
+        "container": {"enum": ["mp4", "y4m"]},
+        "codec": {"enum": ["h264", "avc1", "rawvideo"]},
+        "width": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        "height": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        "frame_rate": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000000000},
+        "time_base": {"const": "1/1000000000"},
+        "start_pts_ns": {"const": 0},
+        "duration_ns": {"type": "integer", "minimum": 1, "maximum": 9223372036854775807},
+        "camera_model": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["projection", "intrinsics_available"],
+          "properties": {
+            "projection": {"enum": ["unknown", "pinhole", "unknown_or_pinhole"]},
+            "intrinsics_available": {"type": "boolean"}
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"container": {"const": "mp4"}}, "required": ["container"]},
+          "then": {"properties": {"codec": {"enum": ["h264", "avc1"]}, "path": {"pattern": "\\.[mM][pP]4$"}}}
+        },
+        {
+          "if": {"properties": {"container": {"const": "y4m"}}, "required": ["container"]},
+          "then": {"properties": {"codec": {"const": "rawvideo"}, "path": {"pattern": "\\.[yY]4[mM]$"}}}
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "relative_path": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*//)(?!.*\\\\)(?!.*(?:^|/)\\.\\.(?:/|$)).+$"
+    }
+  }
+}

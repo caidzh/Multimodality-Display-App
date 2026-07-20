@@ -1,0 +1,12 @@
+{
+  "episode_id": "synthetic_kitchen_replay_001",
+  "primary_width": 160,
+  "primary_height": 90,
+  "frame_rate": 10,
+  "duration_ns": 3000000000,
+  "prompt_width": 96,
+  "prompt_height": 54,
+  "prompt_duration_ns": 1000000000,
+  "audio_duration_ns": 800000000,
+  "recommended_cpu_decode_backend": "stdlib"
+}
