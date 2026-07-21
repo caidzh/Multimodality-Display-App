@@ -1,0 +1,83 @@
+# Native build products
+build/
+build-*/
+build_*/
+build-deps/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+compile_commands.json
+*.o
+*.a
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+
+# Local dependency prefixes and optional third-party products
+local/
+/third_party/*/build/
+/third_party/*/install/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.tox/
+
+# Environments
+/.venv/
+/venv/
+/.conda/
+/.direnv/
+
+# Raw HD-EPIC data and download caches (prefer storage outside this repo)
+data/
+dataset/
+datasets/
+raw_data/
+raw_hd_epic/
+downloads/
+download_cache/
+cache/
+*.part
+
+# Generated episodes/media
+episodes/
+processed_episodes/
+sample_data/generated_episode/
+data_processor/generated_episode/
+data_processor/generated_episodes/
+
+# Runtime output
+logs/
+traces/
+trace.jsonl
+trace-*.jsonl
+mock-trace*.jsonl
+openxr-trace*.jsonl
+mmd_trace*.jsonl
+*.log
+
+# Local credentials/configuration (commit a redacted .env.example if needed)
+/.env
+/.env.*
+!/.env.example
+
+# IDE/editor and OS metadata
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db

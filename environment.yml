@@ -1,0 +1,11 @@
+name: multimodality-display
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip>=23
+  - pytest>=8
+  - jsonschema>=4
+  - ffmpeg>=6
+  - cmake>=3.20
+  - ninja

@@ -1,0 +1,8 @@
+{
+  "max_download_bytes": 536870912,
+  "require_known_size": true,
+  "allow_full_participant_archives": false,
+  "network_download_implemented": false,
+  "official_annotation_repository": "https://github.com/hd-epic/hd-epic-annotations",
+  "official_downloader_repository": "https://github.com/hd-epic/hd-epic-downloader"
+}
