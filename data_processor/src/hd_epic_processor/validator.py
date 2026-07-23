@@ -126,8 +126,9 @@ def validate_manifest(manifest: Any) -> list[str]:
 
     errors: list[str] = []
     root = _require_object(manifest, "manifest", errors)
-    version = root.get("schema_version")
-    if version != SCHEMA_VERSION:
+    version_value = root.get("schema_version")
+    version = _require_int(version_value, "schema_version", errors)
+    if _is_int(version_value) and version != SCHEMA_VERSION:
         errors.append(f"schema_version must equal {SCHEMA_VERSION}")
 
     episode_id = _require_string(root.get("episode_id"), "episode_id", errors)
@@ -198,7 +199,9 @@ def validate_manifest(manifest: Any) -> list[str]:
     time_base = _require_string(primary.get("time_base"), "primary_video.time_base", errors)
     if time_base != "1/1000000000":
         errors.append("primary_video.time_base must be '1/1000000000' in schema v1")
-    if primary.get("start_pts_ns") != 0:
+    start_pts_value = primary.get("start_pts_ns")
+    start_pts_ns = _require_int(start_pts_value, "primary_video.start_pts_ns", errors)
+    if _is_int(start_pts_value) and start_pts_ns != 0:
         errors.append("primary_video.start_pts_ns must be zero in schema v1")
     _require_int(
         primary.get("duration_ns"),
@@ -212,8 +215,59 @@ def validate_manifest(manifest: Any) -> list[str]:
     projection = _require_string(camera.get("projection"), "primary_video.camera_model.projection", errors)
     if projection and projection not in {"unknown", "pinhole", "unknown_or_pinhole"}:
         errors.append("primary_video.camera_model.projection is unsupported")
-    if not isinstance(camera.get("intrinsics_available"), bool):
+    intrinsics_available = camera.get("intrinsics_available")
+    if not isinstance(intrinsics_available, bool):
         errors.append("primary_video.camera_model.intrinsics_available must be a boolean")
+    if intrinsics_available is True:
+        _require_string(camera.get("model_name"), "primary_video.camera_model.model_name", errors)
+        _validate_relative_path(
+            camera.get("calibration_path"),
+            "primary_video.camera_model.calibration_path",
+            errors,
+        )
+
+    tracking_value = root.get("tracking_data")
+    if tracking_value is not None:
+        tracking = _require_object(tracking_value, "tracking_data", errors)
+        if tracking.get("coordinate_system") != "hd_epic_multi_slam_world":
+            errors.append("tracking_data.coordinate_system must be hd_epic_multi_slam_world")
+        if tracking.get("pose_reference") != "camera-rgb":
+            errors.append("tracking_data.pose_reference must be camera-rgb")
+        for field in (
+            "time_alignment_path",
+            "camera_calibration_path",
+            "camera_poses_path",
+            "object_tracks_path",
+        ):
+            _validate_relative_path(tracking.get(field), f"tracking_data.{field}", errors)
+        frame_count = _require_int(
+            tracking.get("frame_count"),
+            "tracking_data.frame_count",
+            errors,
+            minimum=1,
+            maximum=_INT32_MAX,
+        )
+        valid_count = _require_int(
+            tracking.get("valid_pose_count"),
+            "tracking_data.valid_pose_count",
+            errors,
+            minimum=0,
+            maximum=_INT32_MAX,
+        )
+        invalid_count = _require_int(
+            tracking.get("invalid_pose_count"),
+            "tracking_data.invalid_pose_count",
+            errors,
+            minimum=0,
+            maximum=_INT32_MAX,
+        )
+        if all(_is_int(tracking.get(field)) for field in ("frame_count", "valid_pose_count", "invalid_pose_count")):
+            if valid_count + invalid_count != frame_count:
+                errors.append("tracking_data valid_pose_count + invalid_pose_count must equal frame_count")
+        if intrinsics_available is not True:
+            errors.append("tracking_data requires primary_video.camera_model.intrinsics_available=true")
+        if camera.get("calibration_path") != tracking.get("camera_calibration_path"):
+            errors.append("camera_model.calibration_path must match tracking_data.camera_calibration_path")
     return errors
 
 
@@ -251,7 +305,7 @@ def _validate_geometry(
         "anchor": len(geometry) in {2, 3},
         "arrow": len(geometry) in {4, 6},
         "polyline": len(geometry) >= 4 and len(geometry) % 2 == 0,
-        "region": len(geometry) >= 4 and len(geometry) % 2 == 0,
+        "region": len(geometry) >= 6 and len(geometry) % 2 == 0,
         "mask": len(geometry) in {0, 4},
     }.get(str(primitive), False)
     if not valid_length:
@@ -292,7 +346,9 @@ def validate_event(
     prefix = f"event[{index}]" if index is not None else "event"
     errors: list[str] = []
     root = _require_object(event, prefix, errors)
-    if root.get("schema_version") != SCHEMA_VERSION:
+    version_value = root.get("schema_version")
+    version = _require_int(version_value, f"{prefix}.schema_version", errors)
+    if _is_int(version_value) and version != SCHEMA_VERSION:
         errors.append(f"{prefix}.schema_version must equal {SCHEMA_VERSION}")
     _require_string(root.get("event_id"), f"{prefix}.event_id", errors)
     _require_string(root.get("trace_id"), f"{prefix}.trace_id", errors)
@@ -427,6 +483,219 @@ def _resolve_existing_asset(root: Path, relative: str, field: str, errors: list[
     return resolved
 
 
+def _load_tracking_json(path: Path, label: str, errors: list[str]) -> Mapping[str, Any] | None:
+    try:
+        value = json.loads(
+            path.read_text(encoding="utf-8"),
+            object_pairs_hook=_reject_duplicate_keys,
+            parse_constant=_reject_nonfinite_json_constant,
+        )
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        errors.append(f"cannot parse {label}: {exc}")
+        return None
+    if not isinstance(value, Mapping):
+        errors.append(f"{label} must contain a JSON object")
+        return None
+    return value
+
+
+def _validate_vector(value: Any, length: int, field: str, errors: list[str]) -> None:
+    if (
+        not isinstance(value, Sequence)
+        or isinstance(value, (str, bytes))
+        or len(value) != length
+        or not all(_is_number(item) for item in value)
+    ):
+        errors.append(f"{field} must contain exactly {length} finite numbers")
+
+
+def _validate_tracking_transform(value: Any, field: str, errors: list[str]) -> None:
+    transform = _require_object(value, field, errors)
+    _validate_vector(transform.get("translation_m"), 3, f"{field}.translation_m", errors)
+    quaternion = transform.get("quaternion_xyzw")
+    _validate_vector(quaternion, 4, f"{field}.quaternion_xyzw", errors)
+    if (
+        isinstance(quaternion, Sequence)
+        and not isinstance(quaternion, (str, bytes))
+        and len(quaternion) == 4
+        and all(_is_number(item) for item in quaternion)
+        and sum(float(item) ** 2 for item in quaternion) < 1e-12
+    ):
+        errors.append(f"{field}.quaternion_xyzw cannot have zero norm")
+
+
+def _validate_camera_calibration(
+    path: Path,
+    *,
+    video_dimensions: tuple[int, int],
+    errors: list[str],
+) -> None:
+    calibration = _load_tracking_json(path, "tracking camera calibration", errors)
+    if calibration is None:
+        return
+    if calibration.get("schema_version") != SCHEMA_VERSION:
+        errors.append("tracking camera calibration schema_version must equal 1")
+    if calibration.get("camera_label") != "camera-rgb":
+        errors.append("tracking camera calibration camera_label must be camera-rgb")
+    if calibration.get("projection_model") != "FisheyeRadTanThinPrism":
+        errors.append("tracking camera calibration projection_model is unsupported")
+    if calibration.get("target_image_size") != list(video_dimensions):
+        errors.append("tracking camera calibration target_image_size must match the primary video")
+    image_rotation = calibration.get("image_rotation_degrees_cw")
+    if image_rotation is not None and (
+        isinstance(image_rotation, bool)
+        or not isinstance(image_rotation, int)
+        or image_rotation not in {0, 90, 180, 270}
+    ):
+        errors.append(
+            "tracking camera calibration image_rotation_degrees_cw must be one of 0, 90, 180, or 270"
+        )
+    _validate_vector(
+        calibration.get("target_projection_parameters"),
+        15,
+        "tracking camera calibration target_projection_parameters",
+        errors,
+    )
+    _validate_tracking_transform(
+        calibration.get("T_device_camera"),
+        "tracking camera calibration T_device_camera",
+        errors,
+    )
+
+
+def _validate_camera_pose_stream(
+    path: Path,
+    *,
+    expected_frames: int,
+    expected_valid: int,
+    expected_invalid: int,
+    primary_duration_ns: int,
+    errors: list[str],
+) -> None:
+    count = 0
+    valid_count = 0
+    invalid_count = 0
+    previous_pts = -1
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            for line_number, line in enumerate(handle, start=1):
+                if not line.strip():
+                    errors.append(f"tracking camera poses line {line_number} is blank")
+                    continue
+                try:
+                    pose = json.loads(
+                        line,
+                        object_pairs_hook=_reject_duplicate_keys,
+                        parse_constant=_reject_nonfinite_json_constant,
+                    )
+                except (json.JSONDecodeError, ValueError) as exc:
+                    errors.append(f"tracking camera poses line {line_number} is invalid JSON: {exc}")
+                    continue
+                if not isinstance(pose, Mapping):
+                    errors.append(f"tracking camera poses line {line_number} must be an object")
+                    continue
+                if pose.get("schema_version") != SCHEMA_VERSION:
+                    errors.append(f"tracking camera poses line {line_number} schema_version must equal 1")
+                if pose.get("frame_index") != count:
+                    errors.append(f"tracking camera poses line {line_number} has a non-sequential frame_index")
+                source_pts = pose.get("source_pts_ns")
+                if not _is_int(source_pts) or source_pts < 0 or source_pts >= primary_duration_ns:
+                    errors.append(f"tracking camera poses line {line_number} has invalid source_pts_ns")
+                elif source_pts < previous_pts:
+                    errors.append(f"tracking camera poses line {line_number} is out of timestamp order")
+                else:
+                    previous_pts = source_pts
+                if not _is_int(pose.get("vrs_device_time_ns")) or pose["vrs_device_time_ns"] < 0:
+                    errors.append(f"tracking camera poses line {line_number} has invalid vrs_device_time_ns")
+                valid = pose.get("valid")
+                if valid is True:
+                    valid_count += 1
+                    _validate_tracking_transform(
+                        pose.get("T_world_device"),
+                        f"tracking camera poses line {line_number} T_world_device",
+                        errors,
+                    )
+                    _validate_tracking_transform(
+                        pose.get("T_world_camera"),
+                        f"tracking camera poses line {line_number} T_world_camera",
+                        errors,
+                    )
+                elif valid is False:
+                    invalid_count += 1
+                    _require_string(
+                        pose.get("invalid_reason"),
+                        f"tracking camera poses line {line_number} invalid_reason",
+                        errors,
+                    )
+                else:
+                    errors.append(f"tracking camera poses line {line_number} valid must be a boolean")
+                count += 1
+    except OSError as exc:
+        errors.append(f"cannot read tracking camera poses: {exc}")
+        return
+    if count != expected_frames:
+        errors.append(f"tracking camera poses has {count} rows; expected {expected_frames}")
+    if valid_count != expected_valid or invalid_count != expected_invalid:
+        errors.append("tracking camera pose valid/invalid row counts do not match the manifest")
+
+
+def _validate_object_track_stream(path: Path, *, primary_duration_ns: int, errors: list[str]) -> None:
+    track_ids: set[str] = set()
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            for line_number, line in enumerate(handle, start=1):
+                if not line.strip():
+                    errors.append(f"tracking object tracks line {line_number} is blank")
+                    continue
+                try:
+                    track = json.loads(
+                        line,
+                        object_pairs_hook=_reject_duplicate_keys,
+                        parse_constant=_reject_nonfinite_json_constant,
+                    )
+                except (json.JSONDecodeError, ValueError) as exc:
+                    errors.append(f"tracking object tracks line {line_number} is invalid JSON: {exc}")
+                    continue
+                if not isinstance(track, Mapping):
+                    errors.append(f"tracking object tracks line {line_number} must be an object")
+                    continue
+                track_id = _require_string(
+                    track.get("track_id"),
+                    f"tracking object tracks line {line_number} track_id",
+                    errors,
+                )
+                if track_id in track_ids:
+                    errors.append(f"tracking object track_id is duplicated: {track_id}")
+                track_ids.add(track_id)
+                start = track.get("source_pts_ns")
+                duration = track.get("duration_ns")
+                if not _is_int(start) or not _is_int(duration) or start < 0 or duration <= 0:
+                    errors.append(f"tracking object tracks line {line_number} has invalid timing")
+                elif start + duration > primary_duration_ns:
+                    errors.append(f"tracking object tracks line {line_number} extends beyond the primary video")
+                keyframes = track.get("keyframes")
+                if not isinstance(keyframes, list) or not keyframes:
+                    errors.append(f"tracking object tracks line {line_number} requires keyframes")
+                    continue
+                for keyframe_index, keyframe_value in enumerate(keyframes):
+                    field = f"tracking object tracks line {line_number} keyframe[{keyframe_index}]"
+                    keyframe = _require_object(keyframe_value, field, errors)
+                    bbox = keyframe.get("bbox_video_uv")
+                    _validate_vector(bbox, 4, f"{field}.bbox_video_uv", errors)
+                    if (
+                        isinstance(bbox, Sequence)
+                        and not isinstance(bbox, (str, bytes))
+                        and len(bbox) == 4
+                        and all(_is_number(item) for item in bbox)
+                        and (any(item < 0 or item > 1 for item in bbox) or bbox[0] >= bbox[2] or bbox[1] >= bbox[3])
+                    ):
+                        errors.append(f"{field}.bbox_video_uv is outside [0,1] or has no area")
+                    if "world_position_m" in keyframe:
+                        _validate_vector(keyframe["world_position_m"], 3, f"{field}.world_position_m", errors)
+    except OSError as exc:
+        errors.append(f"cannot read tracking object tracks: {exc}")
+
+
 def validate_episode(episode_dir: str | Path, *, require_all_input_types: bool = False) -> ValidationReport:
     """Parse and validate a self-contained episode, raising one aggregated error."""
 
@@ -548,6 +817,62 @@ def validate_episode(episode_dir: str | Path, *, require_all_input_types: bool =
             resolved = _resolve_existing_asset(root, asset_path, f"event[{index}] asset", errors)
             if resolved is not None:
                 checked_assets.append(resolved)
+
+    tracking = manifest.get("tracking_data") if isinstance(manifest, Mapping) else None
+    if isinstance(tracking, Mapping):
+        resolved_tracking: dict[str, Path] = {}
+        for field in (
+            "time_alignment_path",
+            "camera_calibration_path",
+            "camera_poses_path",
+            "object_tracks_path",
+        ):
+            relative = tracking.get(field)
+            if not isinstance(relative, str):
+                continue
+            resolved = _resolve_existing_asset(root, relative, f"tracking_data.{field}", errors)
+            if resolved is not None:
+                resolved_tracking[field] = resolved
+                checked_assets.append(resolved)
+        width = primary_manifest.get("width")
+        height = primary_manifest.get("height")
+        if (
+            "camera_calibration_path" in resolved_tracking
+            and _is_int(width)
+            and _is_int(height)
+            and width > 0
+            and height > 0
+        ):
+            _validate_camera_calibration(
+                resolved_tracking["camera_calibration_path"],
+                video_dimensions=(width, height),
+                errors=errors,
+            )
+        frame_count = tracking.get("frame_count")
+        valid_pose_count = tracking.get("valid_pose_count")
+        invalid_pose_count = tracking.get("invalid_pose_count")
+        if (
+            "camera_poses_path" in resolved_tracking
+            and _is_int(frame_count)
+            and _is_int(valid_pose_count)
+            and _is_int(invalid_pose_count)
+            and _is_int(primary_duration)
+            and primary_duration > 0
+        ):
+            _validate_camera_pose_stream(
+                resolved_tracking["camera_poses_path"],
+                expected_frames=frame_count,
+                expected_valid=valid_pose_count,
+                expected_invalid=invalid_pose_count,
+                primary_duration_ns=primary_duration,
+                errors=errors,
+            )
+        if "object_tracks_path" in resolved_tracking and _is_int(primary_duration) and primary_duration > 0:
+            _validate_object_track_stream(
+                resolved_tracking["object_tracks_path"],
+                primary_duration_ns=primary_duration,
+                errors=errors,
+            )
 
     if errors:
         formatted = "\n".join(f"- {message}" for message in errors)

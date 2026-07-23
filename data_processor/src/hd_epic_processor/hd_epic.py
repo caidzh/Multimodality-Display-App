@@ -70,6 +70,37 @@ def load_annotation_records(path: str | Path) -> list[Mapping[str, Any]]:
     raise AnnotationAdapterError(f"unsupported annotation file extension: {source.suffix}")
 
 
+def load_narration_records(path: str | Path) -> list[Mapping[str, Any]]:
+    """Load official narration records, including the release's pickle file.
+
+    Pickle is executable input. Callers must use this only with the trusted,
+    locally downloaded official HD-EPIC annotation release. Pandas remains an
+    optional dependency because JSON, JSONL, and CSV adapters use only stdlib.
+    """
+
+    source = Path(path)
+    if source.suffix.lower() != ".pkl":
+        return load_annotation_records(source)
+    if not source.is_file():
+        raise FileNotFoundError(source)
+    try:
+        import pandas as pd
+    except ImportError as exc:
+        raise AnnotationAdapterError(
+            "reading the official narration .pkl requires pandas; install the 'hd-epic' extra"
+        ) from exc
+    try:
+        table = pd.read_pickle(source)
+    except Exception as exc:
+        raise AnnotationAdapterError(f"could not read official narration pickle {source}: {exc}") from exc
+    required = {"video_id", "narration", "start_timestamp", "end_timestamp"}
+    columns = set(getattr(table, "columns", ()))
+    missing = sorted(required - columns)
+    if missing:
+        raise AnnotationAdapterError(f"official narration pickle is missing columns: {', '.join(missing)}")
+    return list(table.to_dict(orient="records"))
+
+
 def _source_time_ns(value: Any) -> int:
     if isinstance(value, str) and ":" in value:
         return clock_timestamp_to_ns(value)
@@ -229,7 +260,7 @@ def movement_to_bbox_events(
         except (TypeError, ValueError) as exc:
             raise AnnotationAdapterError(f"invalid movement bbox timestamp: {exc}") from exc
 
-        label = str(item.get("fixture") or record.get("fixture") or record.get("object") or "movement_target")
+        label = str(record.get("object") or item.get("fixture") or record.get("fixture") or "movement_target")
         events.append(
             _event(
                 event_id=f"{event_id_prefix}-{index:04d}",

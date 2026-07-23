@@ -2,10 +2,40 @@
 
 #include "mmd/episode.hpp"
 
+#include <algorithm>
 #include <fstream>
 #include <stdexcept>
 
 namespace mmd {
+namespace {
+
+bool AnchorLabelMatches(std::string_view label,
+                        const std::vector<std::string>& filters) {
+  if (filters.empty()) return true;
+  const auto equals = [](std::string_view left, std::string_view right) {
+    if (left.size() != right.size()) return false;
+    for (std::size_t index = 0; index < left.size(); ++index) {
+      const auto fold = [](unsigned char character) {
+        return character >= 'A' && character <= 'Z'
+                   ? static_cast<unsigned char>(character + ('a' - 'A'))
+                   : character;
+      };
+      if (fold(static_cast<unsigned char>(left[index])) !=
+          fold(static_cast<unsigned char>(right[index]))) {
+        return false;
+      }
+    }
+    return true;
+  };
+  return std::any_of(filters.begin(), filters.end(),
+                     [&](const std::string& filter) { return equals(label, filter); });
+}
+
+}  // namespace
+
+std::string TrackedAnchorDisplayLabel(const TrackedAnchorRender& anchor) {
+  return anchor.endpoint_interpolated ? anchor.label + " (approx.)" : anchor.label;
+}
 
 bool MockRendererBackend::Initialize(const Episode&) {
   presentations_.clear();
@@ -21,7 +51,27 @@ RenderResult MockRendererBackend::Present(const RenderModel& model) {
   presentation.master_pts_ns = model.master_pts_ns;
   if (model.primary_frame) presentation.frame_id = model.primary_frame->frame_id;
   for (const auto* event : model.visual_events) presentation.visual_event_ids.push_back(event->event_id);
+  for (const auto& anchor : model.tracked_anchors) {
+    if ((!model.show_annotation_geometry && !model.show_annotation_labels) ||
+        !AnchorLabelMatches(anchor.label, model.annotation_label_filters)) {
+      continue;
+    }
+    presentation.tracked_anchor_ids.push_back(anchor.track_id);
+    presentation.tracked_anchor_labels.push_back(TrackedAnchorDisplayLabel(anchor));
+    presentation.tracked_anchor_inside_active_bbox.push_back(
+        anchor.projection_inside_active_bbox);
+    result.rendered_event_ids.push_back("tracking:" + anchor.track_id);
+    if (anchor.projection_inside_active_bbox == true) {
+      ++result.tracked_anchors_inside_bbox;
+    } else if (anchor.projection_inside_active_bbox == false) {
+      ++result.tracked_anchors_outside_bbox;
+    }
+  }
+  result.rendered_event_ids.insert(result.rendered_event_ids.begin(),
+                                   presentation.visual_event_ids.begin(),
+                                   presentation.visual_event_ids.end());
   presentations_.push_back(std::move(presentation));
+  result.presented = true;
   result.render_done_ns = MonotonicNowNs();
   return result;
 }

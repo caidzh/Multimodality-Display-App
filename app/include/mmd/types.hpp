@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -69,6 +70,13 @@ struct AnnotationPayload {
   std::vector<double> geometry;
   std::string label;
   std::optional<std::filesystem::path> mask_path;
+  // Optional HD-EPIC provenance. Legacy annotations legitimately omit these
+  // fields; a missing track_id must never match a tracked object implicitly.
+  std::optional<std::string> track_id;
+  std::optional<std::string> association_id;
+  std::optional<std::string> source_mask_id;
+  std::optional<int> track_sample_index;
+  std::optional<std::string> track_sample_role;
 };
 struct TextPayload { std::string text; TextPresentation presentation{TextPresentation::Visual}; };
 struct RgbaImageBuffer { int width{}; int height{}; std::vector<std::uint8_t> bytes; };
@@ -122,10 +130,82 @@ struct EpisodeManifest {
   PrimaryVideoMetadata primary_video;
 };
 
+// HD-EPIC tracking sidecars express rigid transforms as T_parent_child: a
+// point in the child frame is rotated and translated into the parent frame.
+struct RigidTransform {
+  std::array<double, 3> translation_m{};
+  std::array<double, 4> quaternion_xyzw{};
+};
+
+struct CameraCalibration {
+  std::string camera_label;
+  std::string projection_model;
+  std::array<int, 2> target_image_size{};
+  // Clockwise rotation from the raw calibrated sensor image into the decoded
+  // video orientation. Programmatic calibration fixtures default to no turn.
+  int image_rotation_degrees_cw{0};
+  // The values originate from the sidecar's target_projection_parameters.
+  std::array<double, 15> projection_parameters{};
+  RigidTransform T_device_camera;
+};
+
+struct CameraPose {
+  int frame_index{};
+  Nanoseconds source_pts_ns{};
+  Nanoseconds vrs_device_time_ns{};
+  bool valid{false};
+  std::string invalid_reason;
+  std::optional<RigidTransform> T_world_device;
+  std::optional<RigidTransform> T_world_camera;
+};
+
+struct ObjectTrackKeyframe {
+  int frame_index{};
+  Nanoseconds source_pts_ns{};
+  std::optional<std::array<double, 4>> bbox_video_uv;
+  std::optional<std::array<double, 3>> world_position_m;
+  std::string fixture;
+  std::string source_mask_id;
+};
+
+struct ObjectTrack {
+  std::string track_id;
+  std::string association_id;
+  std::string label;
+  std::string coordinate_system;
+  Nanoseconds source_pts_ns{};
+  Nanoseconds duration_ns{};
+  std::string bbox_interpolation;
+  std::string world_position_interpolation;
+  bool interpolation_is_ground_truth{true};
+  std::vector<ObjectTrackKeyframe> keyframes;
+
+  [[nodiscard]] Nanoseconds end_pts_ns() const {
+    if (duration_ns > 0 && source_pts_ns > INT64_MAX - duration_ns) return INT64_MAX;
+    return source_pts_ns + duration_ns;
+  }
+};
+
+struct TrackingData {
+  std::filesystem::path time_alignment_path;
+  std::filesystem::path camera_calibration_path;
+  std::filesystem::path camera_poses_path;
+  std::filesystem::path object_tracks_path;
+  std::string coordinate_system;
+  std::string pose_reference;
+  int frame_count{};
+  int valid_pose_count{};
+  int invalid_pose_count{};
+  CameraCalibration camera_calibration;
+  std::vector<CameraPose> camera_poses;
+  std::vector<ObjectTrack> object_tracks;
+};
+
 struct Episode {
   std::filesystem::path root;
   EpisodeManifest manifest;
   std::vector<TimelineEvent> events;
+  std::optional<TrackingData> tracking_data;
 };
 
 enum class PixelFormat { Rgba8, Yuv420p, EncodedBytes, Unknown };

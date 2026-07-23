@@ -30,8 +30,20 @@ boundary, not physical capture.
 | `t_xr_submit` | documented application `xrEndFrame` submission point |
 | `t_runtime_or_present` | runtime/present observation, only if exposed |
 
+The asynchronous desktop Vulkan backend records upload start and present-call
+observations but leaves `t_gpu_ready` null. Its slot fence is observed only on a
+later reuse or shutdown, after the original frame record has already been
+written; that delayed observation is not reassigned to another frame.
+
 Packet-to-frame relationships can be many-to-one or one-to-many. Trace ids must
 preserve that relationship instead of assigning a misleading timestamp.
+In the FFmpeg branch, packet PTS/DTS and decoded best-effort PTS are normalized
+from the stream time base to the episode's integer-nanosecond domain. A decode
+call may return an empty batch while B-frames are delayed, and EOF drain may
+produce frames after the final encoded packet has been submitted. Packet
+ingress/decode-start observations are associated with a decoded frame only when
+FFmpeg exposes a trustworthy matching presentation timestamp; a later packet's
+observation must not be borrowed for an earlier delayed frame.
 
 ## Event and audio observations
 

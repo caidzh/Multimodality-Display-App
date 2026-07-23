@@ -46,6 +46,18 @@
         "coordinate_space": {"enum": ["video_uv", "video_pixel", "view_space", "world"]},
         "geometry": {"$ref": "#/$defs/geometry"},
         "label": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "track_id": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "association_id": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "track_sample_index": {"type": "integer", "minimum": 0},
+        "track_sample_role": {"enum": ["movement_start", "movement_end", "intermediate"]},
+        "source_mask_id": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "world_position_m": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {"type": "number"}
+        },
+        "fixture": {"type": "string", "minLength": 1, "pattern": "\\S"},
         "mask_path": {"$ref": "#/$defs/relative_path"},
         "path": {"$ref": "#/$defs/relative_path"},
         "asset_path": {"$ref": "#/$defs/relative_path"}
@@ -73,8 +85,12 @@
           }
         },
         {
-          "if": {"properties": {"primitive": {"enum": ["polyline", "region"]}}, "required": ["primitive"]},
+          "if": {"properties": {"primitive": {"const": "polyline"}}, "required": ["primitive"]},
           "then": {"properties": {"geometry": {"minItems": 4}}}
+        },
+        {
+          "if": {"properties": {"primitive": {"const": "region"}}, "required": ["primitive"]},
+          "then": {"properties": {"geometry": {"minItems": 6}}}
         },
         {
           "if": {"properties": {"primitive": {"const": "mask"}}, "required": ["primitive"]},

@@ -19,3 +19,7 @@ class MediaGenerationError(ProcessorError):
 
 class AnnotationAdapterError(ProcessorError):
     """Raised when a known HD-EPIC annotation row is malformed."""
+
+
+class TrackingDataError(ProcessorError):
+    """Raised when HD-EPIC calibration, pose, or time-alignment data is invalid."""

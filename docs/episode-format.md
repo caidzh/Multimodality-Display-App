@@ -15,6 +15,11 @@ episode/
 ├── masks/
 ├── prompt_videos/
 ├── audio/
+├── tracking/                  # optional camera/object tracking sidecars
+│   ├── camera_calibration.json
+│   ├── camera_poses.jsonl
+│   ├── mp4_to_vrs_time_ns.csv
+│   └── object_tracks.jsonl
 └── metadata/
 ```
 
@@ -73,6 +78,34 @@ narrative example differs. Required invariants include:
 The schema's provenance marker must identify generated content as synthetic.
 Synthetic data is never described as HD-EPIC ground truth.
 
+### Optional tracking data
+
+An HD-EPIC subset may add a `tracking_data` object to the manifest. It names
+four episode-relative assets, declares the `hd_epic_multi_slam_world`
+coordinate system and `camera-rgb` pose reference, and records valid/invalid
+pose counts. When present, `primary_video.camera_model.intrinsics_available` is
+true and its `calibration_path` matches the tracking declaration.
+
+`camera_calibration.json` contains the RGB `FisheyeRadTanThinPrism` model,
+`T_device_camera`, and the clockwise image rotation needed to map Project
+Aria's sideways raw sensor coordinates to the natural-view primary video.
+Legacy schema-v1 sidecars without the rotation field use 90 degrees clockwise.
+`camera_poses.jsonl` contains exactly one row per MP4 frame; valid rows provide
+both `T_world_device` and the composed `T_world_camera`, while uncovered frames
+carry `valid=false` and an explicit reason. The official MP4-to-VRS timestamp
+CSV is retained for provenance and reproducibility.
+
+`object_tracks.jsonl` connects movement events by `track_id`. Each keyframe may
+contain a normalized 2D bbox, 3D SLAM-world position, and fixture. HD-EPIC's
+movement annotations provide endpoint locations rather than a dense object
+trajectory, so interpolation is marked as approximate and must not be presented
+as per-frame ground truth. The desktop application samples camera poses by
+exact video `source_pts_ns`, hides invalid/missing/out-of-view projections, and
+renders a projected world position only as an anchor and label. It interpolates
+between world endpoints only when `is_ground_truth_between_keyframes` is
+explicitly false and marks the resulting label `(approx.)`; it does not infer a
+per-frame bbox from these sidecars.
+
 ## Timeline JSONL
 
 Each non-empty line is one complete JSON event. Events are sorted by
@@ -124,6 +157,8 @@ region, and anchor. Coordinate spaces are `video_uv`, `video_pixel`,
 - A bbox follows the schema's documented ordering and has positive area.
 - A point or anchor has an `x,y` pair and may carry an optional third depth
   component; pixel bounds are applied to the image-plane pair.
+- A polyline has at least two ordered 2D point pairs; a region has at least
+  three ordered 2D point pairs so it defines a polygon.
 - Pixel geometry is checked against primary-video dimensions.
 - `world` is preserved but need not be rendered by version 1.
 

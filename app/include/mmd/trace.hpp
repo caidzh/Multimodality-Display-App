@@ -20,6 +20,7 @@ struct EventTraceTimes {
   std::optional<Nanoseconds> render_start_ns;
   std::optional<Nanoseconds> render_done_ns;
   std::optional<Nanoseconds> xr_submit_ns;
+  std::optional<Nanoseconds> runtime_or_present_ns;
 };
 
 class TraceLogger {

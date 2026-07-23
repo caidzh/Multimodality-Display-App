@@ -204,7 +204,7 @@ def test_mask_annotation_requires_and_checks_mask_path(episode_dir: Path) -> Non
         ("anchor", [0.2, 0.3]),
         ("arrow", [0.1, 0.2, 0.8, 0.9]),
         ("polyline", [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]),
-        ("region", [0.1, 0.2, 0.3, 0.4]),
+        ("region", [0.1, 0.2, 0.5, 0.3, 0.3, 0.6]),
     ],
 )
 def test_supported_annotation_geometry_lengths(primitive: str, geometry: list[float]) -> None:
@@ -227,6 +227,26 @@ def test_supported_annotation_geometry_lengths(primitive: str, geometry: list[fl
     assert validate_event(event) == []
 
 
+def test_region_requires_three_point_pairs() -> None:
+    event = {
+        "schema_version": 1,
+        "event_id": "short-region",
+        "trace_id": "short-region",
+        "type": "ANNOTATION",
+        "role": "test",
+        "source_pts_ns": 0,
+        "duration_ns": 1,
+        "priority": 0,
+        "payload": {
+            "primitive": "region",
+            "coordinate_space": "video_uv",
+            "geometry": [0.1, 0.2, 0.3, 0.4],
+            "label": "invalid region",
+        },
+    }
+    assert any("invalid length for region" in error for error in validate_event(event))
+
+
 def test_invalid_primary_metadata_is_rejected(episode_dir: Path) -> None:
     manifest = json.loads((episode_dir / "manifest.json").read_text(encoding="utf-8"))
     manifest["primary_video"]["role"] = "ordinary_movie"
@@ -247,6 +267,48 @@ def test_manifest_numeric_limits_match_cpp_reader(episode_dir: Path) -> None:
     errors = validate_manifest(manifest)
     assert any("primary_video.width must be <= 2147483647" in error for error in errors)
     assert any("primary_video.duration_ns must be <= 9223372036854775807" in error for error in errors)
+
+
+@pytest.mark.parametrize(
+    ("container", "field", "error_field"),
+    [
+        (None, "schema_version", "schema_version"),
+        ("primary_video", "width", "primary_video.width"),
+        ("primary_video", "height", "primary_video.height"),
+        ("primary_video", "start_pts_ns", "primary_video.start_pts_ns"),
+        ("primary_video", "duration_ns", "primary_video.duration_ns"),
+    ],
+)
+@pytest.mark.parametrize("value", [False, True])
+def test_manifest_integer_fields_reject_booleans(
+    episode_dir: Path,
+    container: str | None,
+    field: str,
+    error_field: str,
+    value: bool,
+) -> None:
+    manifest = json.loads((episode_dir / "manifest.json").read_text(encoding="utf-8"))
+    target = manifest if container is None else manifest[container]
+    target[field] = value
+    assert f"{error_field} must be an integer" in validate_manifest(manifest)
+
+
+@pytest.mark.parametrize("field", ["schema_version", "source_pts_ns", "duration_ns", "priority"])
+@pytest.mark.parametrize("value", [False, True])
+def test_event_integer_fields_reject_booleans(episode_dir: Path, field: str, value: bool) -> None:
+    event = next(event for event in _read_events(episode_dir) if event["type"] == "TEXT")
+    event[field] = value
+    assert f"event.{field} must be an integer" in validate_event(event)
+
+
+@pytest.mark.parametrize("field", ["sample_rate_hz", "channels"])
+@pytest.mark.parametrize("value", [False, True])
+def test_audio_payload_integer_fields_reject_booleans(
+    episode_dir: Path, field: str, value: bool
+) -> None:
+    event = next(event for event in _read_events(episode_dir) if event["type"] == "AUDIO")
+    event["payload"][field] = value
+    assert f"event.payload.{field} must be an integer" in validate_event(event)
 
 
 def test_manifest_rejects_y4m_above_cpu_frame_limit(episode_dir: Path) -> None:

@@ -50,6 +50,8 @@ class FileVideoSource final : public IPrimaryVideoSource {
 
  private:
   bool ParseY4mHeader();
+  [[nodiscard]] std::optional<Nanoseconds> PacketOffsetNs(std::uint64_t packet_id) const;
+  [[nodiscard]] std::uint64_t PacketAtOrBefore(Nanoseconds offset_ns) const;
   std::optional<EncodedVideoPacket> ReadY4mPacket();
   std::optional<EncodedVideoPacket> ReadBinaryPacket();
 
@@ -58,7 +60,8 @@ class FileVideoSource final : public IPrimaryVideoSource {
   std::string last_error_;
   std::streampos data_start_{};
   std::uint64_t next_packet_id_{};
-  Nanoseconds frame_duration_ns_{};
+  std::uint64_t y4m_fps_numerator_{};
+  std::uint64_t y4m_frame_period_numerator_ns_{};
   std::size_t y4m_frame_size_{};
   std::uintmax_t binary_file_size_{};
   std::size_t binary_packet_count_{};

@@ -31,6 +31,32 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*\\.jsonl$"
     },
+    "tracking_data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "coordinate_system",
+        "pose_reference",
+        "time_alignment_path",
+        "camera_calibration_path",
+        "camera_poses_path",
+        "object_tracks_path",
+        "frame_count",
+        "valid_pose_count",
+        "invalid_pose_count"
+      ],
+      "properties": {
+        "coordinate_system": {"const": "hd_epic_multi_slam_world"},
+        "pose_reference": {"const": "camera-rgb"},
+        "time_alignment_path": {"$ref": "#/$defs/relative_path"},
+        "camera_calibration_path": {"$ref": "#/$defs/relative_path"},
+        "camera_poses_path": {"$ref": "#/$defs/relative_path"},
+        "object_tracks_path": {"$ref": "#/$defs/relative_path"},
+        "frame_count": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        "valid_pose_count": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+        "invalid_pose_count": {"type": "integer", "minimum": 0, "maximum": 2147483647}
+      }
+    },
     "primary_video": {
       "type": "object",
       "additionalProperties": false,
@@ -53,8 +79,19 @@
           "required": ["projection", "intrinsics_available"],
           "properties": {
             "projection": {"enum": ["unknown", "pinhole", "unknown_or_pinhole"]},
-            "intrinsics_available": {"type": "boolean"}
-          }
+            "intrinsics_available": {"type": "boolean"},
+            "model_name": {"type": "string", "minLength": 1, "pattern": "\\S"},
+            "calibration_path": {"$ref": "#/$defs/relative_path"}
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {"intrinsics_available": {"const": true}},
+                "required": ["intrinsics_available"]
+              },
+              "then": {"required": ["model_name", "calibration_path"]}
+            }
+          ]
         }
       },
       "allOf": [

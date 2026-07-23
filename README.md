@@ -5,7 +5,8 @@ episode derived from a small, permitted HD-EPIC subset. In this first version,
 a prerecorded egocentric video simulates the RGB camera input of a future AR
 headset. It is decoded by the application and supplies the master media
 timeline. The mock backend simulates presentation; camera-background GPU
-composition is the next renderer milestone.
+composition is available through the optional desktop Vulkan backend for
+genuinely decoded RGBA frames and supported annotation geometry.
 
 This repository does **not** implement a live camera path, does not contain the
 HD-EPIC dataset, and must not be used to fetch the complete dataset.
@@ -20,8 +21,8 @@ The project is split into two independent modules:
 - `app/` is the C++ application. It consumes only the processed episode format,
   replays its primary video, schedules generic events, and supports a CPU-only
   mock backend. An optional OpenXR lifecycle requires the Khronos headers and
-  loader. `ENABLE_VULKAN` is reserved and does not represent a completed Vulkan
-  renderer.
+  loader. Independently, `ENABLE_VULKAN=ON` builds a GLFW desktop Vulkan
+  renderer; it is not an OpenXR graphics binding or headset compositor.
 
 The CPU-only path is the reference development path in WSL2. A GPU, display
 server, Monado, ILLIXR, and a headset are not required for its unit tests.
@@ -63,15 +64,15 @@ Small, explicitly permitted HD-EPIC subset (or synthetic mock input)
                               |
                  Processed multimodal episode
                               |
-                       FileVideoSource
+              Y4M file source or FFmpeg demuxer
                               |
-               decoder -> bounded frame queue
+          bounded packets -> decoder -> bounded RGBA queue
                               |
           timed events -> frame synchronizer
                               |
        camera background + overlays + audio scheduling
                               |
-                    mock or OpenXR backend
+          mock, desktop Vulkan, or OpenXR lifecycle probe
                               |
                     Monado (Linux, later)
 ```
@@ -79,7 +80,7 @@ Small, explicitly permitted HD-EPIC subset (or synthetic mock input)
 The replaceable source boundary is intentional:
 
 ```text
-Initial: FileVideoSource       -> prerecorded HD-EPIC video
+Initial: file/FFmpeg source edge -> prerecorded HD-EPIC video
 Future:  AndroidArCameraSource -> real AR camera stream
 ```
 
@@ -121,6 +122,12 @@ The helper is non-mutating unless `--install` is supplied:
 The base list includes a compiler, CMake, Ninja, Python tooling, and FFmpeg.
 Review the printed package list before opting in. Package names target Ubuntu
 and Debian; on another distribution, install equivalent tools manually.
+Optional package groups are reported separately:
+
+```bash
+./scripts/setup_system_dependencies.sh \
+  --with-vulkan --with-ffmpeg-decoder --with-vulkan-text
+```
 
 ### 2. Create the Conda environment
 
@@ -153,11 +160,14 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-`ENABLE_OPENXR` and `ENABLE_VULKAN` default to `OFF` at the repository root so
-the normal WSL2 build cannot acquire a GPU/runtime dependency accidentally. An
-explicit `ENABLE_OPENXR=ON` fails configuration when the headers or loader are
-missing. An explicit `ENABLE_VULKAN=ON` also fails because that renderer is not
-implemented in this revision.
+`ENABLE_OPENXR`, `ENABLE_VULKAN`, `ENABLE_FFMPEG_DECODER`, and
+`ENABLE_VULKAN_TEXT` default to `OFF` at the repository root so the normal WSL2
+build cannot acquire optional GPU/media dependencies accidentally. Explicit
+`ON` requests fail configuration when their dependencies are missing. Vulkan
+requires its development loader, GLFW 3.3+, and either `glslc` or
+`glslangValidator`; FFmpeg decoding requires `libavformat`, `libavcodec`,
+`libavutil`, and `libswscale` through `pkg-config`; Vulkan text requires Vulkan
+plus FreeType 2 through `pkg-config`.
 
 ### 4. Generate and replay a mock episode
 
@@ -188,17 +198,196 @@ hd-epic-processor validate \
   sample_data/generated_episode --require-all-input-types
 ```
 
+### 5. Build and run the P01 Vulkan annotation showcase
+
+Install your distribution's Vulkan loader/development headers, GLFW 3.3+
+development package, a working Vulkan ICD, and either `glslc` (shaderc) or
+`glslangValidator` (glslang). The Khronos validation layer is optional. Typical
+Debian/Ubuntu package names include `libvulkan-dev`, `libglfw3-dev`,
+`glslc` or `glslang-tools`, and `vulkan-validationlayers`.
+
+The checked-in P01 primary track is H.264/MP4. Enable the in-process FFmpeg
+decoder to demux with libavformat, decode with libavcodec, and convert genuine
+frames to RGBA8 with libswscale. This path handles delayed/B-frames in display
+order, drains at EOF, validates dimensions, and normalizes timestamps to the
+episode nanosecond timeline. Add Vulkan text to build one printable-ASCII atlas
+(plus a replacement glyph) at startup and reuse it every frame. Set
+`MMD_FONT_PATH` to make a font authoritative; otherwise a deterministic Linux
+fallback list is used.
+
+The build converts compiled SPIR-V into linked C++ word arrays. A built
+executable has no runtime dependency on the intermediate shader directory or
+the working directory from which it is launched.
+
+```bash
+export PKG_CONFIG_PATH="${CONDA_PREFIX}/lib/pkgconfig${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}"
+
+cmake -S app -B build/app-annotation-demo \
+  -DENABLE_OPENXR=OFF \
+  -DENABLE_VULKAN=ON \
+  -DENABLE_FFMPEG_DECODER=ON \
+  -DENABLE_VULKAN_TEXT=ON \
+  -DBUILD_TESTING=ON \
+  -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/app-annotation-demo --parallel
+ctest --test-dir build/app-annotation-demo --output-on-failure
+mkdir -p build/annotation-showcase
+
+MMD_FONT_PATH=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf \
+MMD_VULKAN_VALIDATION=1 \
+./build/app-annotation-demo/multimodality_display_app \
+  --backend vulkan \
+  --episode "$(pwd)/data_processor/processed_episodes/P01-20240202-110250" \
+  --replay realtime \
+  --require-decoded-pixels \
+  --start-seconds 20 \
+  --duration-seconds 50 \
+  --label "milk bottle" \
+  --label "milk frother base" \
+  --label "scissors" \
+  --label "blue chopping board" \
+  --trace "$(pwd)/build/annotation-showcase/p01-live.jsonl"
+```
+
+Omit `MMD_VULKAN_VALIDATION=1` when the validation layer is not installed. If
+validation is explicitly requested but unavailable, startup fails clearly. The
+renderer reports the selected physical-device name and type; Mesa lavapipe,
+llvmpipe, and SwiftShader-style devices are software Vulkan, not evidence that
+a physical GPU was exercised. WSL requires WSLg (or another functioning Linux
+display path) plus a Vulkan ICD visible inside the distribution. Window creation
+may work with software Vulkan while GPU/XR performance conclusions remain
+invalid.
+
+The Vulkan renderer supports `bbox`, `point`, `anchor`, `arrow`, `polyline`, and
+`region` annotations in `video_uv` and `video_pixel` coordinates. It uses the
+same deterministic aspect-fit rectangle for the video and overlays, producing
+letterboxing or pillarboxing as needed. With `ENABLE_VULKAN_TEXT=ON`, annotation
+labels use a cached FreeType atlas, a translucent dark background, and placement
+clipped to that fitted video rectangle. A declared `tracking_data` sidecar can
+add calibrated projected anchors as described below. Standalone `Text`
+events, masks, images, prompt video, and arbitrary timeline
+`view_space`/`world` geometry remain unsupported because their decoded assets or
+transforms are unavailable.
+
+The Vulkan window controls are Space to pause/resume, Left/Right to seek five
+seconds, N or period to step one nominal frame while paused, B to toggle
+geometry, L to toggle labels, and Escape/Q to close. Seek is clamped to the
+selected replay window and restarts generation-scoped packet/decode queues, so
+pre-seek frames cannot leak into the new playhead. Repeated `--label` values are
+an exact ASCII case-insensitive OR filter over entire annotation events;
+`--hide-labels` changes the initial label state.
+
 Generated episodes and traces are ignored by Git. The default (and explicit)
 `stdlib` backend produces Y4M so the application exercises its genuine CPU
-C420-to-RGBA decoder. Explicit `--media-backend ffmpeg` generation can produce
-H.264 MP4; the application's dependency-free H.264 path is reported as a stage
-model and compressed bytes are not claimed to be decoded pixels. Pass
-`--require-decoded-pixels` in reference runs to reject that model path.
+C420-to-RGBA decoder. With `ENABLE_FFMPEG_DECODER=ON`, H.264/MP4 produces real
+RGBA pixels in process. With that option off, the dependency-free compressed
+path remains explicitly reported as a no-pixels stage model; pass
+`--require-decoded-pixels` to reject it.
+
+For exact P01 capture commands at four representative annotation timestamps,
+PPM-to-PNG conversion, and expected output locations under
+`build/annotation-showcase/`, see [the app showcase guide](app/README.md#direct-p01-annotation-showcase).
 
 Mock assets and events must remain labeled synthetic; successful replay does
 not authenticate them as HD-EPIC ground truth. FFmpeg generation is opt-in;
 standard-library Y4M, PCM-WAV, and PNG generation keeps CPU testing independent
 of it.
+
+### 6. Run the optional ground-truth-gated projection demo
+
+When an episode declares `tracking_data`, the C++ loader reads its calibrated
+RGB camera, exact per-frame camera poses, and object-track endpoint positions.
+With `--ground-truth-gated-tracking`, replay renders an object-track anchor only
+while a timeline `bbox` annotation with the same `track_id` is active for the
+presented frame's `source_pts_ns`. Bbox lifetimes are half-open: the start is
+included and the end is excluded. The bbox is only a ground-truth lifetime
+gate. The anchor position still comes from the exact endpoint
+`world_position_m`, the current frame's exact `T_world_camera`, and calibrated
+projection; it is never moved to the bbox center or presented as a per-frame
+object extent.
+
+The ground-truth-gated mode does not interpolate across the unsupported gap
+between sparse HD-EPIC endpoint annotations. It may hold one endpoint's exact
+world point only for that endpoint bbox's short active interval. Missing or
+mismatched `track_id` metadata, no active bbox, no associated world endpoint,
+an absent/invalid exact pose, or failed projection all suppress the anchor for
+that frame, with no stale state carried forward.
+The calibration's `image_rotation_degrees_cw` maps Project Aria's sideways raw
+sensor coordinates into the natural-view primary video; older schema-v1
+sidecars from this processor use the compatible 90-degree default.
+
+```bash
+MMD_FONT_PATH=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf \
+MMD_VULKAN_VALIDATION=1 \
+./build/app-annotation-demo/multimodality_display_app \
+  --backend vulkan \
+  --episode "$(pwd)/data_processor/processed_episodes/P01-20240202-110250-tracking" \
+  --ground-truth-gated-tracking \
+  --replay deterministic \
+  --require-decoded-pixels \
+  --start-seconds 21.2 \
+  --duration-seconds 0.5 \
+  --label "milk bottle" \
+  --trace "$(pwd)/build/tracking-vulkan-trace.jsonl"
+```
+
+An anchor projected inside its active ground-truth bbox is cyan; one projected
+outside is red and is not clamped or moved. Per-frame trace records and the
+final summary report inside/outside counts. Label filters and the B/L visibility
+controls apply to these anchors as well as timeline annotations.
+
+For the supplied milk-bottle episode, the two supported half-open bbox
+intervals are `[21.266666667s, 21.366666667s)` and
+`[37.866666667s, 37.966666667s)`. A correctly gated run has no anchor before,
+between, or at/after those exclusive ends. Exact six-frame capture commands are
+in the [app guide](app/README.md#real-milk-bottle-boundary-captures).
+
+For compatibility, omitting `--ground-truth-gated-tracking` retains the earlier
+default, including explicitly marked non-ground-truth endpoint interpolation
+and the `(approx.)` label. That legacy path is not the ground-truth-gated
+projection demo and must not be described as dense or continuous HD-EPIC
+ground-truth tracking.
+
+### Optional annotation preview
+
+A processed H.264 episode can be inspected with the optional Python/OpenCV
+preview tool. Install it with
+`python -m pip install -e 'data_processor[preview]'`, then use WSLg window mode:
+
+```bash
+hd-epic-processor preview-annotations \
+  data_processor/processed_episodes/P01-20240202-110250 \
+  --start auto --duration 20 --show --show-text
+```
+
+Space pauses, Escape or Q quits, and the left/right arrow keys request a
+five-second seek clamped to the selected interval. The tool verifies OpenCV's
+effective frame position after seeking and fails if it cannot establish
+trustworthy, monotonic progress. For a headless WSL session, export to a new
+path visible to Windows. Bbox labels are always drawn; `--show-text` also
+overlays active timeline `TEXT` events.
+
+```bash
+hd-epic-processor preview-annotations \
+  data_processor/processed_episodes/P01-20240202-110250 \
+  --start auto --duration 20 \
+  --output /mnt/c/Users/USERNAME/Downloads/P01-annotation-preview.mp4 \
+  --show-text
+```
+
+Every `--output` uses a separate forward-only pass over the selected interval.
+When combined with `--show`, export begins after the window closes, and window
+pause, seek, or early quit cannot reorder or truncate the file. Stable event
+timing and label colors make frame/overlay decisions deterministic for the
+same input and options, although OpenCV does not guarantee byte-identical
+encoded MP4 files across codec backends.
+
+The command validates first, refuses to overwrite output, and does not modify
+the episode. This is a separate minimal Python inspection tool; it does not use
+the C++ application's optional in-process FFmpeg/Vulkan path and does not
+implement OpenXR, audio, or `PromptVideo`. See
+[the processor guide](data_processor/README.md#preview-processed-bbox-annotations)
+for supported annotation details and label filtering.
 
 ## Processed episode
 
@@ -225,9 +414,12 @@ inside the episode root and may not escape it.
 
 Annotations use a generic primitive (`bbox`, `mask`, `point`, `arrow`,
 `polyline`, `region`, or `anchor`) and a coordinate space (`video_uv`,
-`video_pixel`, `view_space`, or `world`). The planned initial renderer
-prioritizes normalized `video_uv` bbox/mask/point data and `view_space`; `world`
-is preserved for a future spatial runtime.
+`video_pixel`, `view_space`, or `world`). Desktop Vulkan renders bbox, point,
+anchor, arrow, polyline, and region geometry in `video_uv` or `video_pixel`.
+Masks and arbitrary timeline `view_space`/`world` transforms remain explicitly
+unsupported rather than being approximated or reported as rendered. The narrow
+exception is optional tracking-sidecar world positions, which project only to
+truthfully labeled anchors and never to inferred bboxes.
 
 See [docs/episode-format.md](docs/episode-format.md) and the schemas in
 `data_processor/` for the normative details implemented by the validator.
@@ -332,8 +524,15 @@ Unsupported observations are omitted or `null`; they are never synthesized from
 PTS values. Source PTS is a media coordinate, while trace timestamps use a
 monotonic host clock. The current mock run records packet ingress, CPU decode,
 queue, selection, simulated render, event, and simulated audio stages; its GPU,
-XR-submit, and runtime/present fields remain `null`. The headless OpenXR probe
-does not yet emit this trace. The initial experiment cannot measure exposure,
+XR-submit, and runtime/present fields remain `null`. The Vulkan upload-start and
+present fields are host observations around real Vulkan upload/present work,
+not calibrated GPU timestamps or physical display completion. The asynchronous
+desktop backend leaves `gpu_ready` null: fence completion is observed only when
+a frame slot is later reused or during shutdown, when the original trace record
+can no longer be updated safely.
+`vkQueuePresentKHR` return time must not be interpreted as input-to-photon
+latency. The headless OpenXR probe does not yet emit this trace. The initial
+experiment cannot measure exposure,
 sensor readout, ISP, camera-driver, physical input-to-photon, compositor
 display, or physical sound-output latency. See
 [docs/latency.md](docs/latency.md).
@@ -347,16 +546,25 @@ display, or physical sound-output latency. See
   Android/vendor extensions are intentionally absent.
 - Mock visual presentation and audio queueing do not prove GPU presentation or
   physical audio output.
-- H.264 packet/decode timing can be stage-modeled explicitly, but version 1 has
-  no H.264 pixel decoder. Genuine CPU pixels currently require Y4M C420 input.
-- `ENABLE_VULKAN` is reserved and rejected when enabled; no video-background
-  Vulkan renderer is complete, so the optional OpenXR lifecycle is not yet a
-  visual-composition validation.
+- Optional `ENABLE_FFMPEG_DECODER` support provides genuine in-process H.264/MP4
+  primary-video pixels. Without it, compressed input is still only an explicit
+  no-pixels stage model; dependency-free genuine pixels require Y4M C420.
+- Desktop Vulkan renders decoded RGBA primary video and 2D annotation geometry;
+  optional `ENABLE_VULKAN_TEXT` support adds annotation labels. It does not
+  decode masks, images, prompt video, or standalone text and is not OpenXR
+  headset composition. FFmpeg decoding is CPU conversion plus staging, not
+  hardware decode or zero-copy video import.
+- The glyph atlas intentionally supports printable ASCII plus a replacement
+  glyph; it does not provide general Unicode shaping, wrapping, bidi, or
+  multi-line layout. Annotation labels do not implement standalone `Text`.
+- Interactive controls are keyboard replay-window controls, not reverse
+  playback, a draggable editor/timeline, codec-independent exact random access,
+  or a mouse/touch interface.
 - Software rendering under WSL2 is not an XR performance measurement.
 - At most one `PromptVideo` is intended to be active in the initial renderer;
   its audio may be disabled.
-- Monado, ILLIXR, Vulkan, GPU/compositor, headset, Android, camera, and physical
-  audio-device paths require later testing on suitable hardware.
+- Monado, ILLIXR, Vulkan-backed OpenXR swapchains, headset, Android, camera, and
+  physical audio-device paths require later testing on suitable hardware.
 
 The Android XR port replaces platform edges while preserving core behavior:
 

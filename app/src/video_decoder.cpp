@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 namespace mmd {
 namespace {
@@ -43,7 +44,7 @@ bool Y4mCpuDecoder::Open(const VideoStreamInfo& info) {
   return true;
 }
 
-std::optional<VideoFrame> Y4mCpuDecoder::Decode(EncodedVideoPacket packet) {
+std::optional<VideoFrameBatch> Y4mCpuDecoder::Decode(EncodedVideoPacket packet) {
   if (!open_) {
     last_error_ = "decoder is not open";
     return std::nullopt;
@@ -83,7 +84,9 @@ std::optional<VideoFrame> Y4mCpuDecoder::Decode(EncodedVideoPacket packet) {
   }
   frame.decode_done_ns = MonotonicNowNs();
   last_error_.clear();
-  return frame;
+  VideoFrameBatch batch;
+  batch.push_back(std::move(frame));
+  return batch;
 }
 
 void Y4mCpuDecoder::Close() { open_ = false; }
@@ -100,7 +103,7 @@ bool MockVideoDecoder::Open(const VideoStreamInfo& info) {
   return true;
 }
 
-std::optional<VideoFrame> MockVideoDecoder::Decode(EncodedVideoPacket packet) {
+std::optional<VideoFrameBatch> MockVideoDecoder::Decode(EncodedVideoPacket packet) {
   if (!open_) {
     last_error_ = "decoder is not open";
     return std::nullopt;
@@ -110,7 +113,9 @@ std::optional<VideoFrame> MockVideoDecoder::Decode(EncodedVideoPacket packet) {
   frame.frame_buffer.bytes = std::move(packet.bytes);
   frame.decode_done_ns = MonotonicNowNs();
   last_error_.clear();
-  return frame;
+  VideoFrameBatch batch;
+  batch.push_back(std::move(frame));
+  return batch;
 }
 
 }  // namespace mmd

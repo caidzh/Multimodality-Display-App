@@ -37,10 +37,17 @@ void TraceLogger::RecordFrame(const VideoFrame& frame, Nanoseconds master_pts_ns
   line << "{\"record_type\":\"primary_video_frame\",\"backend\":\"" << json::Escape(backend)
        << "\",\"frame_id\":" << frame.frame_id << ",\"source_pts_ns\":" << frame.source_pts_ns
        << ",\"master_pts_ns\":" << master_pts_ns
+       << ",\"presented\":" << (render.presented ? "true" : "false")
        << ",\"decoded_pixels\":" << (decoded_pixels ? "true" : "false")
        << ",\"decode_modeled\":" << (decode_modeled ? "true" : "false")
-       << ",\"t_packet_ingress_ns\":" << frame.packet_ingress_ns
-       << ",\"t_decode_start_ns\":" << frame.decode_start_ns
+       << ",\"t_packet_ingress_ns\":"
+       << OptionalNumber(frame.packet_ingress_ns > 0
+                             ? std::optional<Nanoseconds>{frame.packet_ingress_ns}
+                             : std::nullopt)
+       << ",\"t_decode_start_ns\":"
+       << OptionalNumber(frame.decode_start_ns > 0
+                             ? std::optional<Nanoseconds>{frame.decode_start_ns}
+                             : std::nullopt)
        << ",\"t_decode_done_ns\":" << frame.decode_done_ns
        << ",\"t_frame_queue_enter_ns\":" << frame.frame_queue_enter_ns
        << ",\"t_frame_selected_ns\":" << selected_ns
@@ -49,7 +56,11 @@ void TraceLogger::RecordFrame(const VideoFrame& frame, Nanoseconds master_pts_ns
        << ",\"t_render_start_ns\":" << render.render_start_ns
        << ",\"t_render_done_ns\":" << render.render_done_ns
        << ",\"t_xr_submit_ns\":" << OptionalNumber(render.xr_submit_ns)
-       << ",\"t_runtime_or_present_ns\":" << OptionalNumber(render.runtime_or_present_ns) << '}';
+       << ",\"t_runtime_or_present_ns\":" << OptionalNumber(render.runtime_or_present_ns)
+       << ",\"tracking_anchors_inside_bbox\":"
+       << render.tracked_anchors_inside_bbox
+       << ",\"tracking_anchors_outside_bbox\":"
+       << render.tracked_anchors_outside_bbox << '}';
   WriteLine(line.str());
 }
 
@@ -69,7 +80,9 @@ void TraceLogger::RecordEvent(const TimelineEvent& event, const EventTraceTimes&
        << ",\"t_gpu_ready_ns\":" << OptionalNumber(times.gpu_ready_ns)
        << ",\"t_render_start_ns\":" << OptionalNumber(times.render_start_ns)
        << ",\"t_render_done_ns\":" << OptionalNumber(times.render_done_ns)
-       << ",\"t_xr_submit_ns\":" << OptionalNumber(times.xr_submit_ns) << '}';
+       << ",\"t_xr_submit_ns\":" << OptionalNumber(times.xr_submit_ns)
+       << ",\"t_runtime_or_present_ns\":"
+       << OptionalNumber(times.runtime_or_present_ns) << '}';
   WriteLine(line.str());
 }
 

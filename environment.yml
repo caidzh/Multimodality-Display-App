@@ -7,5 +7,7 @@ dependencies:
   - pytest>=8
   - jsonschema>=4
   - ffmpeg>=6
+  - freetype>=2.13
+  - pkg-config
   - cmake>=3.20
   - ninja

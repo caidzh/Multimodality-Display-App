@@ -115,13 +115,11 @@ sharing because they contain local paths.
 
 The current OpenXR command is an `XR_MND_headless` lifecycle probe. It validates
 the episode and can submit one zero-layer frame, but it does not replay media,
-render pixels, or write the mock JSONL trace. `ENABLE_VULKAN` is reserved and
-there is no completed GPU video-background renderer, so these steps exercise
-optional lifecycle/error handling only, not visual composition.
-
-The current revision rejects `-DENABLE_VULKAN=ON` during configuration. After a
-Vulkan composition backend is actually implemented, that guard and this guide
-will be updated together.
+render pixels, or write the replay JSONL trace. The separately selectable
+desktop `--backend vulkan` renderer owns a GLFW surface and desktop swapchain;
+it does not supply an OpenXR graphics binding or render into runtime-owned XR
+swapchain images. These OpenXR steps therefore remain lifecycle/error handling,
+not visual composition, regardless of whether `ENABLE_VULKAN` is also enabled.
 
 Decoder selection applies to `--backend mock`: Y4M uses the real CPU decoder;
 H.264 uses a clearly labeled stage model unless `--require-decoded-pixels` is
